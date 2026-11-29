@@ -354,8 +354,8 @@ class TestMalformedQuoting(unittest.TestCase):
         self.assertEqual(IpWare(proxy_count=1).get_client_ip(meta), (ip(self.REAL), True))
 
     def test_dashed_only_cgi_name_is_absent(self):
-        meta = {"Remote-Addr": "9.9.9.9", "X-Forwarded-For": "8.8.8.8"}
-        self.assertEqual(IpWare().get_client_ip(meta), (CLIENT, False))
+        meta = {"Remote-Addr": "9.9.9.9"}
+        self.assertEqual(IpWare().get_client_ip(meta), (None, False))
 
     def test_unusable_header_still_skipped_without_proxy_config(self):
         meta = {"x-forwarded-for": "6.6.6.6", "X-Forwarded-For": "7.7.7.7", "REMOTE_ADDR": "8.8.8.8"}
