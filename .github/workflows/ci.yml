@@ -38,8 +38,9 @@ jobs:
       - name: Run frozen v3 tests against the legacy engine
         run: python -m tests.legacy.run_against_legacy
       - name: Coveralls
-        # Coverage upload is informational; a Coveralls outage, or its deps
-        # (pydantic-core) not building on an interpreter such as PyPy, must not fail CI.
+        # Coverage upload is informational, so a Coveralls outage must not fail CI.
+        # Skipped on PyPy: its deps (pydantic-core) do not build there.
+        if: ${{ !startsWith(matrix.python-version, 'pypy') }}
         continue-on-error: true
         run: |
           pip install coveralls
