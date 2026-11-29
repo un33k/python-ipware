@@ -1,3 +1,9 @@
+## 5.0.1
+
+Docs and packaging only; no code changes.
+- PyPI page shows the README diagrams as images (PyPI does not render Mermaid).
+- Source formatted with ruff throughout (layout only).
+
 ## 5.0.0
 
 Reported by Sang Nguyen (sangn6767@gmail.com).
