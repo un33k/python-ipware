@@ -1,8 +1,10 @@
 import ipaddress
 import logging
+import sys
 import unittest
 import warnings
 from typing import ClassVar
+from unittest import mock
 
 from python_ipware import IpWare, LegacyIpWare, ModernIpWare
 from python_ipware.legacy import LEGACY_DEPRECATION_MESSAGE
@@ -35,6 +37,10 @@ class TestLegacyDeprecation(unittest.TestCase):
             warnings.simplefilter("error")
             IpWare()
             IpWare(algorithm="modern")
+
+    def test_warning_issued_without_getframe(self):
+        with mock.patch.object(sys, "_getframe", None), self.assertWarns(DeprecationWarning):
+            LegacyIpWare()
 
     def test_legacy_still_works(self):
         with warnings.catch_warnings():
@@ -468,7 +474,7 @@ class TestModernDominatesLegacy(unittest.TestCase):
                                     self.assertEqual(m_trusted, l_trusted or (configured and m_ip is not None))
                                 checked += 1
                                 improved += (m_ip, m_trusted) != (l_ip, l_trusted)
-        self.assertGreater(checked, 2500)
+        self.assertGreater(checked, 2800)
         self.assertGreater(improved, 0)  # the matrix really exercises the new ranking
 
 

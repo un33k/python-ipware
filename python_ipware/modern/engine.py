@@ -8,8 +8,10 @@ Same inputs, outputs and proxy semantics as v3, with a better best-match:
   multicast, broadcast and reserved addresses are never returned.
 * Without trusted-proxy config, the first *globally routable* hop of a chain
   wins, not just the first hop, so ``10.0.0.1, 177.139.233.139`` yields the
-  public address. With ``proxy_count`` / ``proxy_list`` the client position is
-  fixed by the config, exactly as in v3.
+  public address, and headers are scanned in precedence order. With
+  ``proxy_count`` / ``proxy_list`` the first header present decides alone and
+  the client position is fixed by the config; unlike v3, invalid hops keep
+  their position instead of being dropped.
 * Same ``strict`` semantics for proxy_count / proxy_list validation.
 * Trusted-proxy matching anchored to the end of the chain. Each ``proxy_list``
   entry is a CIDR network (``"100.64.0.0/10"``, ``"fd7a:115c:a1e0::/48"``), a
@@ -90,13 +92,18 @@ def _fold(key: str) -> str:
     return key.upper().replace("-", "_")
 
 
+# Marks a folded header whose spellings disagree. It is not text, so the
+# unpinned scan skips it and the pinned path treats it as present but unusable.
+_AMBIGUOUS = object()
+
+
 def _build_folded(meta: Mapping[Any, Any]) -> dict[str, object]:
     """Case- and dash-insensitive view of ``meta`` for lowercase-key adapters.
 
     When several spellings fold to the same name, the result must not depend
     on dict order. Real header names use dashes, while an underscore spelling
     in a raw header dict can only come from the client, so dash spellings win.
-    If several dash spellings disagree, the header is treated as absent.
+    If several dash spellings disagree, the header maps to ``_AMBIGUOUS``.
     """
     groups: dict[str, list[tuple[str, object]]] = {}
     for key, value in meta.items():
@@ -110,8 +117,7 @@ def _build_folded(meta: Mapping[Any, Any]) -> dict[str, object]:
         for value in pool:
             if value not in distinct:
                 distinct.append(value)
-        if len(distinct) == 1:
-            folded[name] = distinct[0]
+        folded[name] = distinct[0] if len(distinct) == 1 else _AMBIGUOUS
     return folded
 
 
@@ -141,7 +147,7 @@ class ModernIpWare:
             raise ValueError("proxy_list entries must not be empty.")
         # proxy_count and proxy_list may both be set and may differ (v3 API):
         # the count is a hop-count requirement (minimum, or exact when strict)
-        # and the list pins the client position. See _best_from_chain.
+        # and the list pins the client position. See _pinned_from_chain.
         if isinstance(precedence, str) or (
             precedence is not None and not all(isinstance(h, str) for h in precedence)
         ):
@@ -156,14 +162,20 @@ class ModernIpWare:
 
     # -- meta access --------------------------------------------------------
 
-    def _get_meta_values(self, meta: Optional[Mapping[Any, Any]]) -> list[str]:
+    def _get_meta_entries(self, meta: Optional[Mapping[Any, Any]]) -> list[Optional[str]]:
+        """Present headers in precedence order.
+
+        Each entry is the stripped text, or None for a header that is present
+        but unusable (not text, or spellings that disagree). Absent and
+        whitespace-only headers are left out.
+        """
         if meta is None:
             return []
         if not isinstance(meta, Mapping):
             msg = f"meta must be a mapping of header names to values, got {type(meta).__name__}"
             raise TypeError(msg)
         folded = _build_folded(meta)
-        values: list[str] = []
+        entries: list[Optional[str]] = []
         for key in self.precedence:
             value = meta.get(key)
             if value is None:
@@ -172,11 +184,18 @@ class ModernIpWare:
             # keys (AWS Lambda / API Gateway v2, raw ASGI dicts) still match.
             if value is None:
                 value = folded.get(_fold(key))
-            # Header values are text; anything else (None, bytes, lists from
-            # a misbehaving adapter) is ignored rather than crashing.
-            if isinstance(value, str) and value.strip():
-                values.append(value.strip())
-        return values
+            if value is None:
+                continue
+            # Header values are text; anything else (bytes, lists from a
+            # misbehaving adapter, ambiguous spellings) is unusable, never a crash.
+            if not isinstance(value, str):
+                entries.append(None)
+            elif value.strip():
+                entries.append(value.strip())
+        return entries
+
+    def _get_meta_values(self, meta: Optional[Mapping[Any, Any]]) -> list[str]:
+        return [v for v in self._get_meta_entries(meta) if v is not None]
 
     # -- validation ---------------------------------------------------------
 
@@ -209,7 +228,7 @@ class ModernIpWare:
         count = len(self.proxy_list) if self.proxy_list else (self.proxy_count or 0)
         return chain[-(count + 1)]
 
-    def _best_from_chain(self, chain: list[IpAddressType]) -> tuple[OptionalIp, bool]:
+    def _best_from_chain(self, chain: list[IpAddressType]) -> OptionalIp:
         # ``chain`` is already client-first (see get_client_ip) and non-empty.
         # No trusted-proxy config, so no position in the chain is verified.
         # Take the first globally routable hop; otherwise the best-ranked hop,
@@ -219,54 +238,49 @@ class ModernIpWare:
         for ip in chain:
             tier = ip_tier(ip)
             if tier == TIER_GLOBAL:
-                return ip, False
+                return ip
             if tier > best_tier:
                 best, best_tier = ip, tier
-        return best, False
+        return best
 
     # -- public API ---------------------------------------------------------
 
     def get_client_ip(self, meta: Optional[Mapping[Any, Any]], strict: bool = False) -> tuple[OptionalIp, bool]:
-        # Best non-global candidate so far. Strictly-greater comparison keeps
-        # the earliest header on ties, preserving header precedence.
-        fallback: OptionalIp = None
-        fallback_tier = TIER_REJECT
-        fallback_trusted = False
-
         if self.proxy_list or self.proxy_count is not None:
             return self._get_pinned_ip(meta, strict)
 
+        # No proxy config, so nothing is trusted. Best non-global candidate so
+        # far; strictly-greater comparison keeps the earliest header on ties.
+        fallback: OptionalIp = None
+        fallback_tier = TIER_REJECT
         for raw in self._get_meta_values(meta):
             chain = split_proxy_chain(raw, strict)
             if not chain:
                 continue
-            # Put the chain in client-first order ONCE, before any validation, so
-            # the proxy checks and the client pick look at the same end.
             if not self.leftmost:
                 chain.reverse()
-
-            ip, trusted = self._best_from_chain(chain)
+            ip = self._best_from_chain(chain)
             if ip is None:
                 continue
             tier = ip_tier(ip)
             if tier == TIER_GLOBAL:
-                return ip, trusted
+                return ip, False
             if tier > fallback_tier:
-                fallback, fallback_tier, fallback_trusted = ip, tier, trusted
-
-        return fallback, fallback_trusted
+                fallback, fallback_tier = ip, tier
+        return fallback, False
 
     def _get_pinned_ip(self, meta: Optional[Mapping[Any, Any]], strict: bool) -> tuple[OptionalIp, bool]:
         """Resolve with proxy_count / proxy_list: the first header present decides.
 
         Lower-precedence headers are never consulted once a header is present,
-        whether it validates or not and whatever the client's tier. Invalid
-        hops keep their position, so they can never shift the client slot.
+        whether it is usable or validates, and whatever the client's tier.
+        Invalid and empty hops keep their position, so they can never shift the
+        client slot.
         """
-        values = self._get_meta_values(meta)
-        if not values:
+        entries = self._get_meta_entries(meta)
+        if not entries or entries[0] is None:
             return None, False
-        chain = split_proxy_chain_positions(values[0], strict)
+        chain = split_proxy_chain_positions(entries[0], strict)
         if not chain:
             return None, False
         # Client-first order ONCE, before validation, so the proxy checks and

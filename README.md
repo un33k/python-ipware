@@ -104,7 +104,9 @@ ip, trusted_route = ipw.get_client_ip(meta, strict=False)
 
 Without `proxy_count` / `proxy_list`, headers are checked in precedence order. With either set,
 the first header present decides on its own; lower headers are not consulted, and the result is
-`(None, False)` if that header does not validate. Every address is ranked:
+`(None, False)` if that header does not validate. So with proxy settings, pass a `precedence`
+naming only the header your proxies write (for example `("HTTP_X_FORWARDED_FOR", "REMOTE_ADDR")`).
+Every address is ranked:
 
 | Rank | Addresses |
 | --- | --- |
@@ -119,9 +121,9 @@ wins a tie.
 
 Within one header, the client entry depends on your proxy settings:
 
-- **`proxy_count` / `proxy_list` set:** the entry just before your trusted proxies, exactly as in v3.
-  Entries that are not IPs (`unknown`, `for=_hidden`) still count as positions, so they never shift
-  which entry is the client.
+- **`proxy_count` / `proxy_list` set:** the entry just before your trusted proxies, as in v3. Unlike
+  v3, entries that are empty or not IPs (`unknown`, `for=_hidden`) still count as positions, so they
+  never shift which entry is the client.
 - **Neither set:** the first public entry in the chain, not only the first entry. So
   `10.0.0.1, 177.139.233.139` yields `177.139.233.139` (v3 returned `10.0.0.1`). With
   `leftmost=False` the chain is scanned from the right. That public entry may be an upstream proxy
@@ -150,7 +152,7 @@ flowchart TD
 ```
 
 The legacy engine keeps v3's rules. A combination suite checks that the modern engine never returns a
-worse address than legacy for the same input.
+worse address than legacy for a single well-formed header.
 
 Ports are stripped (`1.2.3.4:8080`, `[2001:db8::1]:443`). IPv4-mapped (`::ffff:1.2.3.4`) and NAT64
 well-known-prefix (`64:ff9b::1.2.3.4`) addresses are returned as plain IPv4. RFC 7239 `Forwarded` elements are read by their
@@ -215,6 +217,9 @@ reachable directly, because clients can send these headers themselves:
 # Behind Cloudflare only
 ipw = IpWare(precedence=("HTTP_CF_CONNECTING_IP", "HTTP_X_FORWARDED_FOR", "REMOTE_ADDR"))
 ```
+
+Do not combine this with `proxy_count` / `proxy_list`: with proxy settings the first header present
+decides alone, and a single-IP header such as `CF-Connecting-IP` never has proxy hops to match.
 
 ## Trusted proxies
 

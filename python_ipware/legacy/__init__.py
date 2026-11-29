@@ -6,7 +6,8 @@ byte-for-byte stable so that projects upgrading to 4.x can pin
 
 The legacy engine is deprecated and will be removed in a future major release.
 Constructing it emits a ``DeprecationWarning``; the frozen ``engine`` module
-itself is untouched.
+itself is untouched, so importing ``python_ipware.legacy.engine.IpWare``
+directly bypasses the warning (that private path is not supported).
 
 Do not "improve" this module. New behavior belongs in ``python_ipware.modern``.
 """
@@ -32,17 +33,25 @@ LEGACY_DEPRECATION_MESSAGE = (
     "removed in a future major release. Use the default engine: IpWare()."
 )
 
-_PACKAGE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + os.sep
+_PACKAGE_DIR = os.path.normcase(os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + os.sep)
+
+
+def _in_package(filename: str) -> bool:
+    return os.path.normcase(os.path.abspath(filename)).startswith(_PACKAGE_DIR)
 
 
 def _warn_deprecated() -> None:
     # Point the warning at the first caller outside python_ipware, so it is
     # attributed to user code whether it came via IpWare(...) or LegacyIpWare().
-    frame: Optional[FrameType] = sys._getframe(0)
-    level = 1
-    while frame is not None and os.path.abspath(frame.f_code.co_filename).startswith(_PACKAGE_DIR):
-        frame = frame.f_back
-        level += 1
+    # The walk only aims the warning; it must never stop it from being issued.
+    level = 2
+    getframe = getattr(sys, "_getframe", None)  # CPython/PyPy only
+    if getframe is not None:
+        frame: Optional[FrameType] = getframe(0)
+        level = 1
+        while frame is not None and _in_package(frame.f_code.co_filename):
+            frame = frame.f_back
+            level += 1
     warnings.warn(LEGACY_DEPRECATION_MESSAGE, DeprecationWarning, stacklevel=level)
 
 

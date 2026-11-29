@@ -313,6 +313,25 @@ class TestMalformedQuoting(unittest.TestCase):
         self.assertEqual(IpWare(proxy_count=1).get_client_ip(meta), (ip("10.1.2.3"), True))
         self.assertEqual(IpWare(proxy_list=[self.HOP]).get_client_ip(meta), (ip("10.1.2.3"), True))
 
+    def test_unusable_first_header_does_not_fall_through(self):
+        forged = {"Client-IP": f"9.9.9.9, {self.HOP}"}
+        metas = {
+            "disagreeing spellings": {"x-forwarded-for": "junk", "X-Forwarded-For": f"{self.REAL}, {self.HOP}"},
+            "non-text value": {"HTTP_X_FORWARDED_FOR": [f"{self.REAL}, {self.HOP}"]},
+        }
+        for name, meta in metas.items():
+            for kw in ({"proxy_count": 1}, {"proxy_list": [self.HOP]}):
+                with self.subTest(case=name, **kw):
+                    self.assertEqual(IpWare(**kw).get_client_ip({**meta, **forged}), (None, False))
+
+    def test_unusable_header_still_skipped_without_proxy_config(self):
+        meta = {"x-forwarded-for": "6.6.6.6", "X-Forwarded-For": "7.7.7.7", "REMOTE_ADDR": "8.8.8.8"}
+        self.assertEqual(IpWare().get_client_ip(meta), (CLIENT, False))
+
+    def test_empty_hops_keep_their_position(self):
+        meta = {"HTTP_X_FORWARDED_FOR": "9.9.9.9, 8.8.4.4, "}
+        self.assertEqual(IpWare(proxy_count=1).get_client_ip(meta), (ip("8.8.4.4"), True))
+
     def test_lower_header_unused_when_first_is_present(self):
         meta = {"HTTP_X_REAL_IP": "8.8.4.4", "REMOTE_ADDR": f"9.9.9.9, {self.HOP}"}
         ipw = IpWare(precedence=("HTTP_X_REAL_IP", "REMOTE_ADDR"), proxy_count=1)
