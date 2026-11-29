@@ -158,7 +158,10 @@ Ports are stripped (`1.2.3.4:8080`, `[2001:db8::1]:443`). IPv4-mapped (`::ffff:1
 well-known-prefix (`64:ff9b::1.2.3.4`) addresses are returned as plain IPv4. RFC 7239 `Forwarded` elements are read by their
 `for=` value (`for="[2001:db8::1]:4711";proto=https`). Malformed tokens such as `[::1`,
 `[::1]junk`, or `1.2.3.4:abc` are rejected rather than truncated. Header names match
-case-insensitively, so lowercase keys (AWS Lambda / API Gateway v2) work too.
+case-insensitively, so lowercase keys (AWS Lambda / API Gateway v2) work too. When one header
+appears under several spellings, a dashed name (`X-Forwarded-For`) beats an underscore one
+(`X_FORWARDED_FOR`), and disagreeing spellings make the header unusable. `REMOTE_ADDR` and
+`HTTP_*` keys are server variables, so a client header such as `Remote-Addr` never replaces them.
 
 ## Default header precedence
 

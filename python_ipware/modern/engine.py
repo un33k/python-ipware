@@ -97,13 +97,28 @@ def _fold(key: str) -> str:
 _AMBIGUOUS = object()
 
 
-def _build_folded(meta: Mapping[Any, Any]) -> dict[str, object]:
-    """Case- and dash-insensitive view of ``meta`` for lowercase-key adapters.
+def _is_cgi_name(name: str) -> bool:
+    """True for CGI / WSGI variable names, which are never sent as header names."""
+    return name == "REMOTE_ADDR" or name.startswith("HTTP_")
 
-    When several spellings fold to the same name, the result must not depend
-    on dict order. Real header names use dashes, while an underscore spelling
-    in a raw header dict can only come from the client, so dash spellings win.
-    If several dash spellings disagree, the header maps to ``_AMBIGUOUS``.
+
+def _build_folded(meta: Mapping[Any, Any]) -> dict[str, object]:
+    """Case-, dash- and underscore-insensitive view of ``meta``.
+
+    This is the only lookup path, so every spelling of a name is decided
+    together and the result never depends on dict order. Keys with a None
+    value are ignored, and string values are compared after stripping.
+
+    Which spellings count depends on the folded name:
+
+    * CGI / WSGI variables (``REMOTE_ADDR``, ``HTTP_*``) are set by the server
+      or the app, never sent as header names, so only underscore spellings
+      count. A client header such as ``Remote-Addr`` cannot replace them.
+    * Everything else is a header name. Real header names use dashes, while
+      an underscore spelling in a raw header dict can only come from the
+      client, so dash spellings win when present.
+
+    If the counted spellings disagree, the name maps to ``_AMBIGUOUS``.
     """
     groups: dict[str, list[tuple[str, object]]] = {}
     for key, value in meta.items():
@@ -111,8 +126,13 @@ def _build_folded(meta: Mapping[Any, Any]) -> dict[str, object]:
             groups.setdefault(_fold(key), []).append((key, value))
     folded: dict[str, object] = {}
     for name, items in groups.items():
-        dashed = [v for k, v in items if "-" in k]
-        pool = dashed or [v for _, v in items]
+        if _is_cgi_name(name):
+            pool = [v for k, v in items if "-" not in k]
+            if not pool:
+                continue
+        else:
+            dashed = [v for k, v in items if "-" in k]
+            pool = dashed or [v for _, v in items]
         distinct: list[object] = []
         for raw in pool:
             value = raw.strip() if isinstance(raw, str) else raw
