@@ -140,9 +140,7 @@ class TestIPv6ProxyList(unittest.TestCase):
     """IPv6 Proxy List Test"""
 
     def setUp(self):
-        self.ipware = IpWare(
-            proxy_list=["2606:4700:4700::1111", "2001:4860:4860::8888"]
-        )
+        self.ipware = IpWare(proxy_list=["2606:4700:4700::1111", "2001:4860:4860::8888"])
 
     def tearDown(self):
         self.ipware = None

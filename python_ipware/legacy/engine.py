@@ -15,9 +15,7 @@ class IpWareMeta:
     the client's IP address behind load balancers and proxies.
     """
 
-    def __init__(
-        self, precedence: Optional[Tuple[str, ...]] = None, leftmost: bool = True
-    ) -> None:
+    def __init__(self, precedence: Optional[Tuple[str, ...]] = None, leftmost: bool = True) -> None:
         """
         Initializes the metadata handler with a precedence list of HTTP headers and the position of the client IP.
 
@@ -148,9 +146,7 @@ class IpWareProxy:
     proxy counts and trusted proxy lists.
     """
 
-    def __init__(
-        self, proxy_count: Optional[int] = None, proxy_list: Optional[List[str]] = None
-    ) -> None:
+    def __init__(self, proxy_count: Optional[int] = None, proxy_list: Optional[List[str]] = None) -> None:
         """
         Initialize the IpWareProxy class with optional proxy count and proxy list.
 
@@ -202,9 +198,7 @@ class IpWareProxy:
         return ip_count - 1 >= self.proxy_count
         # Allow more proxies than the count, excluding client's IP.
 
-    def is_proxy_trusted_list_valid(
-        self, ip_list: List[str], strict: bool = False
-    ) -> bool:
+    def is_proxy_trusted_list_valid(self, ip_list: List[str], strict: bool = False) -> bool:
         """
         Checks if all proxies in the incoming list are trusted based on the proxy_list.
 
@@ -230,9 +224,7 @@ class IpWareProxy:
         # Verify each proxy against the trusted list by comparing each corresponding element.
         return all(
             str(ip).startswith(trusted_proxy_pattern)
-            for ip, trusted_proxy_pattern in zip(
-                ip_list[-proxy_list_count:], self.proxy_list
-            )
+            for ip, trusted_proxy_pattern in zip(ip_list[-proxy_list_count:], self.proxy_list)
         )
 
 
