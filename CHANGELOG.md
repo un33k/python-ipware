@@ -6,7 +6,7 @@ Docs and packaging only; no code changes.
 
 ## 5.0.0
 
-Reported by Sang Nguyen (sangn6767@gmail.com).
+Reported by Sang Nguyen (sangn6767@gmail.com, [@Sengtocxoen](https://github.com/Sengtocxoen)). Advisory: [GHSA-4j9g-87mf-rj2g](https://github.com/un33k/python-ipware/security/advisories/GHSA-4j9g-87mf-rj2g).
 
 - Stricter handling of malformed proxy header values. All users are encouraged to upgrade to 5.0.0+
 - Breaking: with `proxy_count` / `proxy_list` set, only the first header present (by precedence) is used;
