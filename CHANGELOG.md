@@ -1,6 +1,6 @@
 ## 5.0.0
 
-Reported by Sang Nguyen ([@Sengtocxoen](https://github.com/Sengtocxoen)).
+Reported by Sang Nguyen (sangn6767@gmail.com).
 
 - Stricter handling of malformed proxy header values. All users are encouraged to upgrade to 5.0.0+
 - Breaking: with `proxy_count` / `proxy_list` set, only the first header present (by precedence) is used;
