@@ -79,7 +79,4 @@ class IpWare:
         return self._impl.get_client_ip(meta, strict)
 
     def __repr__(self) -> str:
-        return (
-            f"IpWare(algorithm={self.algorithm!r} -> "
-            f"{self.resolved_algorithm!r})"
-        )
+        return f"IpWare(algorithm={self.algorithm!r} -> {self.resolved_algorithm!r})"

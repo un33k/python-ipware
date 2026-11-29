@@ -86,11 +86,15 @@ include = [
 [tool.ruff]
 line-length = 120
 target-version = "py39"
-# The legacy engine and its v3 tests are frozen byte-for-byte, so newer lint rules
-# must not force edits there.
-extend-exclude = ["python_ipware/legacy", "tests/legacy"]
+
+[tool.ruff.format]
+# Docs keep hand-aligned comments in their code examples.
+exclude = ["*.md"]
 
 [tool.ruff.lint]
+# The legacy engine and its v3 tests are frozen in behavior, so newer lint rules
+# must not force edits there. They are still formatted (layout only).
+exclude = ["python_ipware/legacy/*", "tests/legacy/*"]
 select = [
     "B",
     "C4",

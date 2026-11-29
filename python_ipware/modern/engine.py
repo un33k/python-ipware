@@ -156,9 +156,7 @@ class ModernIpWare:
             raise ValueError("proxy_count must be a non-negative integer")
         # A bare string is iterable and would silently become one prefix per
         # character ("10.0.0.1" -> "1", "0", ...), trusting almost anything.
-        if isinstance(proxy_list, str) or (
-            proxy_list is not None and not all(isinstance(p, str) for p in proxy_list)
-        ):
+        if isinstance(proxy_list, str) or (proxy_list is not None and not all(isinstance(p, str) for p in proxy_list)):
             raise ValueError("proxy_list must be a list of strings.")
         proxy_list = [p.strip() for p in proxy_list or []]
         # An empty prefix matches every address, which would mark any spoofed
@@ -169,9 +167,7 @@ class ModernIpWare:
         # proxy_count and proxy_list may both be set and may differ (v3 API):
         # the count is a hop-count requirement (minimum, or exact when strict)
         # and the list pins the client position. See _pinned_from_chain.
-        if isinstance(precedence, str) or (
-            precedence is not None and not all(isinstance(h, str) for h in precedence)
-        ):
+        if isinstance(precedence, str) or (precedence is not None and not all(isinstance(h, str) for h in precedence)):
             raise ValueError("precedence must be a sequence of header-name strings.")
 
         # Copy, so later changes to the caller's objects cannot leak in.
@@ -236,8 +232,7 @@ class ModernIpWare:
             return False
         # Compare the trailing proxies against the trusted entries in order.
         return all(
-            ip is not None and _proxy_matches(ip, matcher)
-            for ip, matcher in zip(chain[-count:], self._proxy_matchers)
+            ip is not None and _proxy_matches(ip, matcher) for ip, matcher in zip(chain[-count:], self._proxy_matchers)
         )
 
     # -- selection ----------------------------------------------------------

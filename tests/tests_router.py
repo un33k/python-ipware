@@ -70,10 +70,7 @@ class TestAlgorithmRouter(unittest.TestCase):
 
     def test_all_algorithms_agree_on_simple_chain(self):
         meta = {"HTTP_X_FORWARDED_FOR": "177.139.233.139, 198.84.193.157, 198.84.193.158"}
-        results = {
-            algo: str(IpWare(algorithm=algo).get_client_ip(meta)[0])
-            for algo in ("auto", "modern", "legacy")
-        }
+        results = {algo: str(IpWare(algorithm=algo).get_client_ip(meta)[0]) for algo in ("auto", "modern", "legacy")}
         self.assertEqual(set(results.values()), {"177.139.233.139"})
 
 
@@ -169,9 +166,7 @@ class TestModernCidrProxyList(unittest.TestCase):
 class TestModernRightmost(unittest.TestCase):
     """leftmost=False must validate proxies and pick the client from the same end."""
 
-    XFF: ClassVar[dict[str, str]] = {
-        "HTTP_X_FORWARDED_FOR": "198.84.193.158, 198.84.193.157, 177.139.233.139"
-    }
+    XFF: ClassVar[dict[str, str]] = {"HTTP_X_FORWARDED_FOR": "198.84.193.158, 198.84.193.157, 177.139.233.139"}
 
     def test_rightmost_proxy_list_exact(self):
         ipw = IpWare(leftmost=False, proxy_list=["198.84.193.157", "198.84.193.158"])
