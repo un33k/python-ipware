@@ -42,6 +42,7 @@ On a newer Python that isn't in the test matrix yet? It should just work — if 
 
 ## What it's used for
 
+<!-- pypi-diagram: what-it-s-used-for -->
 ```mermaid
 flowchart LR
     R["Incoming request"] --> I["IpWare().get_client_ip(...)"]
@@ -62,6 +63,7 @@ clients and proxies, and can be forged. If you use `python-ipware` for authentic
 anti-fraud, configure `proxy_count` and/or `proxy_list` for your network topology and treat it as one
 layer alongside your firewall — never as the only defense.
 
+<!-- pypi-diagram: security-notice -->
 ```mermaid
 sequenceDiagram
     participant A as Attacker (real IP 8.8.8.8)
@@ -134,6 +136,7 @@ Every default header can be sent by a client, and the modern engine now also rea
 which sits above the CDN headers. Behind a CDN, pass an explicit `precedence` naming that CDN's
 header (see below).
 
+<!-- pypi-diagram: selection-rules -->
 ```mermaid
 flowchart TD
     A["Request headers (...)"] --> B["Take the next header in precedence order"]
@@ -255,6 +258,7 @@ ip, trusted_route = ipw.get_client_ip(request.META)
 ip, trusted_route = ipw.get_client_ip(request.META, strict=True)
 ```
 
+<!-- pypi-diagram: trusted-proxies -->
 ```mermaid
 flowchart LR
     RC["Real client<br/>8.8.8.8"] --> LB["Trusted proxy<br/>198.84.193.157"]
@@ -278,6 +282,7 @@ ip, trusted_route = ipw.get_client_ip(request.META)
 ip, trusted_route = ipw.get_client_ip(request.META, strict=True)
 ```
 
+<!-- pypi-diagram: proxy-count -->
 ```mermaid
 flowchart LR
     C["Client<br/>8.8.8.8"] --> P1["Proxy 1<br/>104.16.0.1"] --> P2["Proxy 2<br/>34.120.0.1"] --> APP["Your app<br/>proxy_count=2"]
@@ -300,6 +305,7 @@ originating client left-most. For the rare network that puts it right-most:
 ipw = IpWare(leftmost=False)
 ```
 
+<!-- pypi-diagram: right-most-client-networks -->
 ```mermaid
 flowchart LR
     S["Standard: client, proxy1, proxy2"] -->|"leftmost=True (default)"| A["client = first entry"]
