@@ -107,14 +107,15 @@ def _build_folded(meta: Mapping[Any, Any]) -> dict[str, object]:
     """
     groups: dict[str, list[tuple[str, object]]] = {}
     for key, value in meta.items():
-        if isinstance(key, str):
+        if isinstance(key, str) and value is not None:
             groups.setdefault(_fold(key), []).append((key, value))
     folded: dict[str, object] = {}
     for name, items in groups.items():
         dashed = [v for k, v in items if "-" in k]
         pool = dashed or [v for _, v in items]
         distinct: list[object] = []
-        for value in pool:
+        for raw in pool:
+            value = raw.strip() if isinstance(raw, str) else raw
             if value not in distinct:
                 distinct.append(value)
         folded[name] = distinct[0] if len(distinct) == 1 else _AMBIGUOUS
@@ -177,13 +178,11 @@ class ModernIpWare:
         folded = _build_folded(meta)
         entries: list[Optional[str]] = []
         for key in self.precedence:
-            value = meta.get(key)
-            if value is None:
-                value = meta.get(key.replace("_", "-"))
-            # Exact keys win; the folded view only fills gaps, so lowercase
-            # keys (AWS Lambda / API Gateway v2, raw ASGI dicts) still match.
-            if value is None:
-                value = folded.get(_fold(key))
+            # Every spelling of a header is decided together (case, dash and
+            # underscore insensitive), so no single spelling can win outright.
+            # WSGI / ASGI / Lambda dicts hold one spelling per header, so this
+            # matches exact, lowercase and dashed keys alike.
+            value = folded.get(_fold(key))
             if value is None:
                 continue
             # Header values are text; anything else (bytes, lists from a

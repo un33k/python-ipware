@@ -1,7 +1,7 @@
 """Frozen v3 algorithm (deprecated).
 
 This subpackage preserves the exact behavior of python-ipware 3.x. It is kept
-byte-for-byte stable so that projects upgrading to 4.x can pin
+byte-for-byte stable so that projects upgrading to 4.x or 5.x can pin
 ``algorithm="legacy"`` and get identical results to what they had before.
 
 The legacy engine is deprecated and will be removed in a future major release.

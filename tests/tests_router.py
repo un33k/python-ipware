@@ -348,10 +348,12 @@ class TestModernMetaHardening(unittest.TestCase):
         ip, _ = IpWare().get_client_ip(meta)
         self.assertEqual(str(ip), "203.0.113.70")
 
-    def test_exact_key_beats_folded_key(self):
+    def test_dashed_spelling_beats_underscore_spelling(self):
+        # Real header names use dashes; an underscore spelling can only come
+        # from the client, so it never outranks the dashed header.
         meta = {"X_FORWARDED_FOR": "203.0.113.71", "x-forwarded-for": "203.0.113.72"}
         ip, _ = IpWare().get_client_ip(meta)
-        self.assertEqual(str(ip), "203.0.113.71")
+        self.assertEqual(str(ip), "203.0.113.72")
 
     def test_empty_proxy_entry_raises(self):
         for plist in ([""], ["  "], ["10.0.0.", ""]):

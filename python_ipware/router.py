@@ -1,6 +1,6 @@
 """Public ``IpWare`` facade with an algorithm router.
 
-python-ipware 4.x ships two engines:
+python-ipware 4.x and 5.x ship two engines:
 
 * ``legacy``  -> the frozen, byte-compatible v3 algorithm.
 * ``modern``  -> the enhanced v4 algorithm (more headers, hardened parsing).

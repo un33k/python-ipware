@@ -318,11 +318,24 @@ class TestMalformedQuoting(unittest.TestCase):
         metas = {
             "disagreeing spellings": {"x-forwarded-for": "junk", "X-Forwarded-For": f"{self.REAL}, {self.HOP}"},
             "non-text value": {"HTTP_X_FORWARDED_FOR": [f"{self.REAL}, {self.HOP}"]},
+            "exact-hit case variant": {"X-FORWARDED-FOR": "6.6.6.6", "X-Forwarded-For": f"{self.REAL}, {self.HOP}"},
+            "blank dashed variant": {"X-FORWARDED-FOR": " ", "X-Forwarded-For": f"{self.REAL}, {self.HOP}"},
         }
         for name, meta in metas.items():
             for kw in ({"proxy_count": 1}, {"proxy_list": [self.HOP]}):
                 with self.subTest(case=name, **kw):
                     self.assertEqual(IpWare(**kw).get_client_ip({**meta, **forged}), (None, False))
+
+    def test_dashed_spelling_beats_underscore_spelling(self):
+        cases = {
+            "underscore exact hit": {"X_FORWARDED_FOR": "9.9.9.9, 7.7.7.7"},
+            "blank underscore exact hit": {"X_FORWARDED_FOR": " ", "Client-IP": "9.9.9.9, 7.7.7.7"},
+        }
+        for name, extra in cases.items():
+            meta = {**extra, "X-Forwarded-For": f"{self.REAL}, {self.HOP}"}
+            for kw in ({"proxy_count": 1}, {"proxy_list": [self.HOP]}):
+                with self.subTest(case=name, **kw):
+                    self.assertEqual(IpWare(**kw).get_client_ip(meta), (ip(self.REAL), True))
 
     def test_unusable_header_still_skipped_without_proxy_config(self):
         meta = {"x-forwarded-for": "6.6.6.6", "X-Forwarded-For": "7.7.7.7", "REMOTE_ADDR": "8.8.8.8"}

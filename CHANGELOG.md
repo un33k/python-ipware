@@ -4,7 +4,8 @@ Reported by Sang Nguyen.
 
 - Stricter handling of malformed proxy header values. All users are encouraged to upgrade to 5.0.0+
 - Breaking: with `proxy_count` / `proxy_list` set, only the first header present (by precedence) is used;
-  lower headers are no longer consulted. Pass a `precedence` naming the header your proxies write.
+  lower headers are no longer consulted, and empty or non-IP entries keep their position in the chain.
+  Pass a `precedence` naming the header your proxies write.
 - Deprecate the legacy engine (`algorithm="legacy"` / `LegacyIpWare`). It now emits a `DeprecationWarning`
   and will be removed in a future major release; move to the default `IpWare()`.
 
