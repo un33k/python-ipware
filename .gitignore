@@ -58,3 +58,6 @@ target/
 
 .DS_Store
 .ruff_cache
+/.dojo/
+/.dojo-d/
+/temp/

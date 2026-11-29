@@ -16,12 +16,16 @@ from __future__ import annotations
 import functools
 import sys
 import unittest
+import warnings
 
 from python_ipware import IpWare
 
 from . import tests_ipv4, tests_ipv6
 
 LegacyBound = functools.partial(IpWare, algorithm="legacy")
+
+# The legacy engine is deprecated; this runner exercises it on purpose.
+warnings.filterwarnings("ignore", message=r"The legacy engine", category=DeprecationWarning)
 
 
 def build_suite() -> unittest.TestSuite:

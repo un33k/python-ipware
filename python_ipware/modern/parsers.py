@@ -115,13 +115,28 @@ def strip_port(value: str) -> str:
     return value  # bare IPv6 or bare IPv4
 
 
+def _has_unclosed_quote(value: str) -> bool:
+    """True when a double-quoted string in ``value`` is never closed."""
+    if '"' not in value:
+        return False
+    quoted = escaped = False
+    for ch in value:
+        if escaped:
+            escaped = False
+        elif quoted and ch == "\\":
+            escaped = True
+        elif ch == '"':
+            quoted = not quoted
+    return quoted
+
+
 def split_unquoted(value: str, sep: str) -> list[str]:
     """Split ``value`` on ``sep``, ignoring separators inside double quotes.
 
     RFC 7239 values may be quoted strings (``by="a,b"``), and a separator
     inside one must not start a new hop or parameter. Backslash escapes inside
-    quotes are honoured. An unclosed quote swallows the rest of the value, so
-    that token fails to parse instead of leaking a fragment as a fake hop.
+    quotes are honoured. An unclosed quote swallows the rest of the value;
+    ``split_proxy_chain`` rejects such values before splitting.
     """
     if '"' not in value:
         return value.split(sep)
@@ -206,6 +221,28 @@ def unwrap_ipv4_network(net: IpNetworkType) -> IpNetworkType:
     return net
 
 
+def split_proxy_chain_positions(raw: Optional[str], strict: bool = False) -> Optional[list[Optional[IpAddressType]]]:
+    """Split a proxy chain, keeping a ``None`` placeholder for each invalid hop.
+
+    Like ``split_proxy_chain`` but positional: an invalid or empty token keeps
+    its slot, so counting hops from either end stays aligned with the header.
+    Strict mode and an unclosed double quote still reject the whole chain.
+    """
+    if not raw:
+        return []
+    if _has_unclosed_quote(raw):
+        return None
+    result: list[Optional[IpAddressType]] = []
+    for token in split_unquoted(raw, ","):
+        # No plain IP token contains "=", only RFC 7239 Forwarded elements do.
+        candidate = forwarded_for(token) if "=" in token else token
+        ip = parse_ip(candidate)
+        if ip is None and strict:
+            return None
+        result.append(ip)
+    return result
+
+
 def split_proxy_chain(raw: Optional[str], strict: bool = False) -> Optional[list[IpAddressType]]:
     """Split a comma-separated proxy chain into ordered ``ip_address`` objects.
 
@@ -215,16 +252,10 @@ def split_proxy_chain(raw: Optional[str], strict: bool = False) -> Optional[list
     IPs and count as invalid. In strict mode, any invalid or empty token makes
     the whole chain invalid (returns None), since a malformed header should not
     be trusted. Otherwise invalid and empty tokens are skipped.
+
+    An unclosed double quote makes the chain invalid in both modes.
     """
-    if not raw:
-        return []
-    result: list[IpAddressType] = []
-    for token in split_unquoted(raw, ","):
-        # No plain IP token contains "=", only RFC 7239 Forwarded elements do.
-        candidate = forwarded_for(token) if "=" in token else token
-        ip = parse_ip(candidate)
-        if ip is not None:
-            result.append(ip)
-        elif strict:
-            return None
-    return result
+    chain = split_proxy_chain_positions(raw, strict)
+    if chain is None:
+        return None
+    return [ip for ip in chain if ip is not None]

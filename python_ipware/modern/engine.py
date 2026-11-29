@@ -33,6 +33,7 @@ from .parsers import (
     IpNetworkType,
     ip_tier,
     split_proxy_chain,
+    split_proxy_chain_positions,
     unwrap_ipv4,
     unwrap_ipv4_network,
 )
@@ -179,7 +180,7 @@ class ModernIpWare:
 
     # -- validation ---------------------------------------------------------
 
-    def _proxy_count_valid(self, chain: list[IpAddressType], strict: bool) -> bool:
+    def _proxy_count_valid(self, chain: list[OptionalIp], strict: bool) -> bool:
         if self.proxy_count is None:
             return True
         proxies = len(chain) - 1
@@ -187,7 +188,7 @@ class ModernIpWare:
             return proxies == self.proxy_count
         return proxies >= self.proxy_count
 
-    def _proxy_list_valid(self, chain: list[IpAddressType], strict: bool) -> bool:
+    def _proxy_list_valid(self, chain: list[OptionalIp], strict: bool) -> bool:
         if not self.proxy_list:
             return True
         count = len(self.proxy_list)
@@ -197,18 +198,19 @@ class ModernIpWare:
             return False
         # Compare the trailing proxies against the trusted entries in order.
         return all(
-            _proxy_matches(ip, matcher)
+            ip is not None and _proxy_matches(ip, matcher)
             for ip, matcher in zip(chain[-count:], self._proxy_matchers)
         )
 
     # -- selection ----------------------------------------------------------
 
+    def _pinned_from_chain(self, chain: list[OptionalIp]) -> OptionalIp:
+        """Client slot fixed by proxy_list / proxy_count; None if that slot is invalid."""
+        count = len(self.proxy_list) if self.proxy_list else (self.proxy_count or 0)
+        return chain[-(count + 1)]
+
     def _best_from_chain(self, chain: list[IpAddressType]) -> tuple[OptionalIp, bool]:
         # ``chain`` is already client-first (see get_client_ip) and non-empty.
-        if self.proxy_list:
-            return chain[-(len(self.proxy_list) + 1)], True
-        if self.proxy_count is not None:
-            return chain[-(self.proxy_count + 1)], True
         # No trusted-proxy config, so no position in the chain is verified.
         # Take the first globally routable hop; otherwise the best-ranked hop,
         # earliest on ties. This never picks a worse address than v3's chain[0].
@@ -231,6 +233,9 @@ class ModernIpWare:
         fallback_tier = TIER_REJECT
         fallback_trusted = False
 
+        if self.proxy_list or self.proxy_count is not None:
+            return self._get_pinned_ip(meta, strict)
+
         for raw in self._get_meta_values(meta):
             chain = split_proxy_chain(raw, strict)
             if not chain:
@@ -239,10 +244,6 @@ class ModernIpWare:
             # the proxy checks and the client pick look at the same end.
             if not self.leftmost:
                 chain.reverse()
-            if not self._proxy_count_valid(chain, strict):
-                continue
-            if not self._proxy_list_valid(chain, strict):
-                continue
 
             ip, trusted = self._best_from_chain(chain)
             if ip is None:
@@ -254,3 +255,27 @@ class ModernIpWare:
                 fallback, fallback_tier, fallback_trusted = ip, tier, trusted
 
         return fallback, fallback_trusted
+
+    def _get_pinned_ip(self, meta: Optional[Mapping[Any, Any]], strict: bool) -> tuple[OptionalIp, bool]:
+        """Resolve with proxy_count / proxy_list: the first header present decides.
+
+        Lower-precedence headers are never consulted once a header is present,
+        whether it validates or not and whatever the client's tier. Invalid
+        hops keep their position, so they can never shift the client slot.
+        """
+        values = self._get_meta_values(meta)
+        if not values:
+            return None, False
+        chain = split_proxy_chain_positions(values[0], strict)
+        if not chain:
+            return None, False
+        # Client-first order ONCE, before validation, so the proxy checks and
+        # the client pick look at the same end.
+        if not self.leftmost:
+            chain.reverse()
+        if not (self._proxy_count_valid(chain, strict) and self._proxy_list_valid(chain, strict)):
+            return None, False
+        ip = self._pinned_from_chain(chain)
+        if ip is None or ip_tier(ip) == TIER_REJECT:
+            return None, False
+        return ip, True

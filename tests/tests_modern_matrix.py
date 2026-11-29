@@ -22,6 +22,7 @@ import ipaddress
 import itertools
 import random
 import unittest
+import warnings
 from typing import ClassVar, Optional
 
 from python_ipware import IpWare
@@ -33,6 +34,12 @@ from python_ipware.modern.parsers import (
     TIER_REJECT,
     ip_tier,
 )
+
+
+def setUpModule():
+    # Legacy is deprecated; this suite compares against it on purpose.
+    warnings.filterwarnings("ignore", message=r"The legacy engine", category=DeprecationWarning)
+
 
 G, P, LL, LB, REJ = TIER_GLOBAL, TIER_PRIVATE, TIER_LINK_LOCAL, TIER_LOOPBACK, TIER_REJECT
 
@@ -94,8 +101,13 @@ def _oracle(raw_values, leftmost, proxy_count, proxy_list, strict):
     """Reference model of the documented modern algorithm.
 
     ``raw_values`` are header values already in precedence order.
+
+    With proxy_count / proxy_list the first present header decides alone, and
+    invalid hops keep their position (they are never skipped).
     """
     configured = proxy_count is not None or bool(proxy_list)
+    if configured:
+        return _pinned_oracle(raw_values, leftmost, proxy_count, proxy_list, strict)
     best = None  # (address, tier, trusted); first header wins ties
     for raw in raw_values:
         hops = [TRUTH[t.strip()] for t in raw.split(",")]
@@ -106,30 +118,41 @@ def _oracle(raw_values, leftmost, proxy_count, proxy_list, strict):
             chain.reverse()
         if not chain:
             continue
-        proxies = len(chain) - 1
-        if proxy_count is not None and (proxies < proxy_count or (strict and proxies != proxy_count)):
-            continue
-        if proxy_list:
-            n = len(proxy_list)
-            if proxies < n or (strict and proxies != n):
-                continue
-            if not all(_proxy_ok(addr, pat) for (addr, _), pat in zip(chain[-n:], proxy_list)):
-                continue
-        if configured:
-            n = len(proxy_list) if proxy_list else proxy_count
-            address, tier = chain[-(n + 1)]
-        else:
-            globals_ = [h for h in chain if h[1] == G]
-            address, tier = globals_[0] if globals_ else max(chain, key=lambda h: h[1])
+        globals_ = [h for h in chain if h[1] == G]
+        address, tier = globals_[0] if globals_ else max(chain, key=lambda h: h[1])
         if tier == REJ:
             continue
         if tier == G:
-            return ipaddress.ip_address(address), configured
+            return ipaddress.ip_address(address), False
         if best is None or tier > best[1]:
-            best = (address, tier, configured)
+            best = (address, tier, False)
     if best is None:
         return None, False
     return ipaddress.ip_address(best[0]), best[2]
+
+
+def _pinned_oracle(raw_values, leftmost, proxy_count, proxy_list, strict):
+    if not raw_values:
+        return None, False
+    chain = [TRUTH[t.strip()] for t in raw_values[0].split(",")]  # None marks an invalid hop
+    if strict and any(h is None for h in chain):
+        return None, False
+    if not leftmost:
+        chain.reverse()
+    proxies = len(chain) - 1
+    if proxy_count is not None and (proxies < proxy_count or (strict and proxies != proxy_count)):
+        return None, False
+    if proxy_list:
+        n = len(proxy_list)
+        if proxies < n or (strict and proxies != n):
+            return None, False
+        if not all(h is not None and _proxy_ok(h[0], pat) for h, pat in zip(chain[-n:], proxy_list)):
+            return None, False
+    n = len(proxy_list) if proxy_list else proxy_count
+    hop = chain[-(n + 1)]
+    if hop is None or hop[1] == REJ:
+        return None, False
+    return ipaddress.ip_address(hop[0]), True
 
 
 class TestTierTable(unittest.TestCase):
@@ -277,6 +300,10 @@ class TestNeverWorseThanLegacy(unittest.TestCase):
             meta = {"HTTP_X_FORWARDED_FOR": ", ".join(hops)}
             for proxy_count, proxy_list in CONFIGS:
                 configured = proxy_count is not None or bool(proxy_list)
+                # Legacy drops invalid hops, which shifts the pinned client slot;
+                # modern keeps their position, so those answers differ on purpose.
+                if configured and "unknown" in hops:
+                    continue
                 for leftmost in (True, False):
                     kw = {"leftmost": leftmost, "proxy_count": proxy_count, "proxy_list": proxy_list}
                     legacy, modern = IpWare(algorithm="legacy", **kw), IpWare(**kw)
