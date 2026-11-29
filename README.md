@@ -36,8 +36,9 @@ Python 3.9+ is supported (tested on 3.9 – 3.14), with no upper version cap. No
 On a newer Python that isn't in the test matrix yet? It should just work — if it doesn't,
 [open an issue](https://github.com/un33k/python-ipware/issues) and we'll fix it.
 
-> **Legacy:** the frozen 3.x algorithm is still available with `IpWare(algorithm="legacy")`.
-> See the [legacy guide](https://github.com/un33k/python-ipware/blob/main/python_ipware/legacy/README.md).
+> **Legacy (deprecated):** the frozen 3.x algorithm is still available with `IpWare(algorithm="legacy")`,
+> but it emits a `DeprecationWarning` and will be removed in a future major release. Move to the default
+> `IpWare()`. See the [legacy guide](https://github.com/un33k/python-ipware/blob/main/python_ipware/legacy/README.md).
 
 ## What it's used for
 
@@ -101,7 +102,11 @@ ip, trusted_route = ipw.get_client_ip(meta, strict=False)
 
 ### Selection rules
 
-Headers are checked in precedence order. Every address is ranked:
+Without `proxy_count` / `proxy_list`, headers are checked in precedence order. With either set,
+the first header present decides on its own; lower headers are not consulted, and the result is
+`(None, False)` if that header does not validate. So with proxy settings, pass a `precedence`
+naming only the header your proxies write (for example `("HTTP_X_FORWARDED_FOR", "REMOTE_ADDR")`).
+Every address is ranked:
 
 | Rank | Addresses |
 | --- | --- |
@@ -116,7 +121,9 @@ wins a tie.
 
 Within one header, the client entry depends on your proxy settings:
 
-- **`proxy_count` / `proxy_list` set:** the entry just before your trusted proxies, exactly as in v3.
+- **`proxy_count` / `proxy_list` set:** the entry just before your trusted proxies, as in v3. Unlike
+  v3, entries that are empty or not IPs (`unknown`, `for=_hidden`) still count as positions, so they
+  never shift which entry is the client.
 - **Neither set:** the first public entry in the chain, not only the first entry. So
   `10.0.0.1, 177.139.233.139` yields `177.139.233.139` (v3 returned `10.0.0.1`). With
   `leftmost=False` the chain is scanned from the right. That public entry may be an upstream proxy
@@ -132,25 +139,29 @@ flowchart TD
     A["Request headers (...)"] --> B["Take the next header in precedence order"]
     B --> C{"Header present?"}
     C -->|no| B
-    C -->|yes| D["Split the chain: client, proxy1, proxy2"]
-    D --> E{"Matches proxy_count and proxy_list?"}
-    E -->|no| B
-    E -->|yes| F["Pick the client entry"]
-    F --> G{"Public IP?"}
-    G -->|yes| H["Return (ip, trusted_route)"]
+    C -->|yes| K{"proxy_count or proxy_list set?"}
+    K -->|yes| E{"Matches proxy_count and proxy_list?"}
+    E -->|no| N["Return (None, False)"]
+    E -->|yes| F["Return the entry before the trusted proxies, True"]
+    K -->|no| D["Split the chain"]
+    D --> G{"Public IP in it?"}
+    G -->|yes| H["Return (ip, False)"]
     G -->|no| I["Keep if it outranks the current fallback"]
     I --> B
     B -->|no headers left| J["Return the best fallback, else None"]
 ```
 
 The legacy engine keeps v3's rules. A combination suite checks that the modern engine never returns a
-worse address than legacy for the same input.
+worse address than legacy for a single well-formed header.
 
 Ports are stripped (`1.2.3.4:8080`, `[2001:db8::1]:443`). IPv4-mapped (`::ffff:1.2.3.4`) and NAT64
 well-known-prefix (`64:ff9b::1.2.3.4`) addresses are returned as plain IPv4. RFC 7239 `Forwarded` elements are read by their
 `for=` value (`for="[2001:db8::1]:4711";proto=https`). Malformed tokens such as `[::1`,
 `[::1]junk`, or `1.2.3.4:abc` are rejected rather than truncated. Header names match
-case-insensitively, so lowercase keys (AWS Lambda / API Gateway v2) work too.
+case-insensitively, so lowercase keys (AWS Lambda / API Gateway v2) work too. When one header
+appears under several spellings, a dashed name (`X-Forwarded-For`) beats an underscore one
+(`X_FORWARDED_FOR`), and disagreeing spellings make the header unusable. `REMOTE_ADDR` and
+`HTTP_*` keys are server variables, so a client header such as `Remote-Addr` never replaces them.
 
 ## Default header precedence
 
@@ -209,6 +220,9 @@ reachable directly, because clients can send these headers themselves:
 # Behind Cloudflare only
 ipw = IpWare(precedence=("HTTP_CF_CONNECTING_IP", "HTTP_X_FORWARDED_FOR", "REMOTE_ADDR"))
 ```
+
+Do not combine this with `proxy_count` / `proxy_list`: with proxy settings the first header present
+decides alone, and a single-IP header such as `CF-Connecting-IP` never has proxy hops to match.
 
 ## Trusted proxies
 

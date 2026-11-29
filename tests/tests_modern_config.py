@@ -4,13 +4,26 @@ exhaustive matrices in tests_modern_matrix.py cannot reach."""
 
 import ipaddress
 import unittest
+import warnings
 from typing import ClassVar
 
 from python_ipware import IpWare
-from python_ipware.modern.parsers import TIER_PRIVATE, TIER_REJECT, ip_tier, split_proxy_chain, split_unquoted
+from python_ipware.modern.parsers import (
+    TIER_PRIVATE,
+    TIER_REJECT,
+    _has_unclosed_quote,
+    ip_tier,
+    split_proxy_chain,
+    split_unquoted,
+)
 
 ip = ipaddress.ip_address
 CLIENT = ip("8.8.8.8")
+
+
+def setUpModule():
+    # Legacy is deprecated; the few comparisons against it here are on purpose.
+    warnings.filterwarnings("ignore", message=r"The legacy engine", category=DeprecationWarning)
 
 
 def trusted_via(proxy_entry, hop, strict=True):
@@ -224,9 +237,9 @@ class TestForwardedQuoting(unittest.TestCase):
         meta = {"HTTP_FORWARDED": 'for=8.8.4.4;by="_a,9.9.9.9"'}
         self.assertEqual(IpWare(proxy_count=1).get_client_ip(meta), (None, False))
 
-    def test_unclosed_quote_swallows_the_rest(self):
+    def test_unclosed_quote_rejects_the_header(self):
         meta = {"HTTP_FORWARDED": 'for=8.8.8.8, for="6.6.6.6, for=9.9.9.9'}
-        self.assertEqual(IpWare().get_client_ip(meta), (CLIENT, False))
+        self.assertEqual(IpWare().get_client_ip(meta), (None, False))
         self.assertEqual(IpWare().get_client_ip(meta, strict=True), (None, False))
 
     def test_split_unquoted_helper(self):
@@ -234,6 +247,165 @@ class TestForwardedQuoting(unittest.TestCase):
         self.assertEqual(split_unquoted('a,"b,c",d', ","), ["a", '"b,c"', "d"])
         self.assertEqual(split_unquoted('"a\\",b",c', ","), ['"a\\",b"', "c"])
         self.assertEqual(split_unquoted("", ","), [""])
+        self.assertEqual(split_unquoted('a,"b,c', ","), ["a", '"b,c'])  # unchanged helper contract
+
+    def test_unclosed_quote_detection(self):
+        self.assertTrue(_has_unclosed_quote('a,"b,c'))
+        self.assertTrue(_has_unclosed_quote('a,"b\\"'))  # escaped quote does not close
+        self.assertFalse(_has_unclosed_quote('a,"b,c",d'))
+        self.assertFalse(_has_unclosed_quote("a,b"))
+
+    def test_split_proxy_chain_rejects_unclosed_quote(self):
+        for strict in (False, True):
+            with self.subTest(strict=strict):
+                self.assertIsNone(split_proxy_chain('9.9.9.9, ", 8.8.8.8', strict))
+
+
+class TestMalformedQuoting(unittest.TestCase):
+    """Malformed quoting in a client-supplied prefix is rejected, not repaired."""
+
+    REAL = "203.0.113.7"  # true client, appended by the edge proxy
+    HOP = "198.51.100.10"  # trusted proxy, appended by the inner proxy
+
+    def resolve(self, prefix, strict=False, header="HTTP_X_FORWARDED_FOR", **kw):
+        meta = {header: f"{prefix}, {self.REAL}, {self.HOP}"}
+        return IpWare(**kw).get_client_ip(meta, strict=strict)
+
+    def test_control_forged_prefix_is_ignored(self):
+        self.assertEqual(self.resolve("9.9.9.9", proxy_count=1), (ip(self.REAL), True))
+        self.assertEqual(self.resolve("9.9.9.9", proxy_list=[self.HOP]), (ip(self.REAL), True))
+
+    def test_unclosed_quote_proxy_count(self):
+        for strict in (False, True):
+            with self.subTest(strict=strict):
+                self.assertEqual(self.resolve('9.9.9.9, 7.7.7.7, "', strict, proxy_count=1), (None, False))
+
+    def test_unclosed_quote_proxy_list(self):
+        prefix = f'9.9.9.9, {self.HOP}, "'
+        for strict in (False, True):
+            with self.subTest(strict=strict):
+                self.assertEqual(self.resolve(prefix, strict, proxy_list=[self.HOP]), (None, False))
+
+    def test_unclosed_quote_rightmost(self):
+        self.assertEqual(self.resolve('9.9.9.9, 7.7.7.7, "', proxy_count=1, leftmost=False), (None, False))
+
+    def test_unclosed_quote_forwarded_header(self):
+        meta = {"HTTP_FORWARDED": f'for=9.9.9.9, for=7.7.7.7, for=", for={self.REAL}, for="[2001:db8::1]:4711"'}
+        self.assertEqual(IpWare(proxy_count=1).get_client_ip(meta), (None, False))
+
+    def test_falls_back_to_next_header(self):
+        meta = {"HTTP_X_FORWARDED_FOR": f'9.9.9.9, ", {self.REAL}', "REMOTE_ADDR": self.REAL}
+        self.assertEqual(IpWare().get_client_ip(meta), (ip(self.REAL), False))
+
+    def test_rejected_header_does_not_fall_through(self):
+        meta = {"HTTP_X_FORWARDED_FOR": f'", {self.REAL}, {self.HOP}', "HTTP_CLIENT_IP": "9.9.9.9, 7.7.7.7"}
+        for strict in (False, True):
+            with self.subTest(strict=strict):
+                self.assertEqual(IpWare(proxy_count=1).get_client_ip(meta, strict), (None, False))
+
+    def test_strict_junk_does_not_fall_through(self):
+        meta = {"HTTP_X_FORWARDED_FOR": f"junk, 8.8.4.4, {self.HOP}", "HTTP_CLIENT_IP": "9.9.9.9, 7.7.7.7"}
+        self.assertEqual(IpWare(proxy_count=1).get_client_ip(meta, strict=True), (None, False))
+        self.assertEqual(IpWare(proxy_count=1).get_client_ip(meta), (ip("8.8.4.4"), True))
+
+    def test_private_client_is_final(self):
+        meta = {"HTTP_X_FORWARDED_FOR": f"10.1.2.3, {self.HOP}", "HTTP_CLIENT_IP": "9.9.9.9, 7.7.7.7"}
+        self.assertEqual(IpWare(proxy_count=1).get_client_ip(meta), (ip("10.1.2.3"), True))
+        self.assertEqual(IpWare(proxy_list=[self.HOP]).get_client_ip(meta), (ip("10.1.2.3"), True))
+
+    def test_unusable_first_header_does_not_fall_through(self):
+        forged = {"Client-IP": f"9.9.9.9, {self.HOP}"}
+        metas = {
+            "disagreeing spellings": {"x-forwarded-for": "junk", "X-Forwarded-For": f"{self.REAL}, {self.HOP}"},
+            "non-text value": {"HTTP_X_FORWARDED_FOR": [f"{self.REAL}, {self.HOP}"]},
+            "exact-hit case variant": {"X-FORWARDED-FOR": "6.6.6.6", "X-Forwarded-For": f"{self.REAL}, {self.HOP}"},
+            "blank dashed variant": {"X-FORWARDED-FOR": " ", "X-Forwarded-For": f"{self.REAL}, {self.HOP}"},
+        }
+        for name, meta in metas.items():
+            for kw in ({"proxy_count": 1}, {"proxy_list": [self.HOP]}):
+                with self.subTest(case=name, **kw):
+                    self.assertEqual(IpWare(**kw).get_client_ip({**meta, **forged}), (None, False))
+
+    def test_dashed_spelling_beats_underscore_spelling(self):
+        cases = {
+            "underscore exact hit": {"X_FORWARDED_FOR": "9.9.9.9, 7.7.7.7"},
+            "blank underscore exact hit": {"X_FORWARDED_FOR": " ", "Client-IP": "9.9.9.9, 7.7.7.7"},
+        }
+        for name, extra in cases.items():
+            meta = {**extra, "X-Forwarded-For": f"{self.REAL}, {self.HOP}"}
+            for kw in ({"proxy_count": 1}, {"proxy_list": [self.HOP]}):
+                with self.subTest(case=name, **kw):
+                    self.assertEqual(IpWare(**kw).get_client_ip(meta), (ip(self.REAL), True))
+
+    def test_client_header_cannot_replace_cgi_variable(self):
+        cases = [
+            ({"remote-addr": "9.9.9.9", "REMOTE_ADDR": self.REAL}, {"precedence": ("REMOTE_ADDR",)}, False),
+            (
+                {"Remote-Addr": "9.9.9.9", "REMOTE_ADDR": self.REAL},
+                {"precedence": ("REMOTE_ADDR",), "proxy_count": 0},
+                True,
+            ),
+            ({"remote-addr": " ", "REMOTE_ADDR": self.REAL}, {}, False),
+        ]
+        for meta, kw, trusted in cases:
+            with self.subTest(meta=meta, **kw):
+                self.assertEqual(IpWare(**kw).get_client_ip(meta), (ip(self.REAL), trusted))
+        meta = {"Http-X-Forwarded-For": f"9.9.9.9, {self.HOP}", "HTTP_X_FORWARDED_FOR": f"{self.REAL}, {self.HOP}"}
+        self.assertEqual(IpWare(proxy_count=1).get_client_ip(meta), (ip(self.REAL), True))
+
+    def test_dashed_only_cgi_name_is_absent(self):
+        meta = {"Remote-Addr": "9.9.9.9"}
+        self.assertEqual(IpWare().get_client_ip(meta), (None, False))
+
+    def test_unusable_header_still_skipped_without_proxy_config(self):
+        meta = {"x-forwarded-for": "6.6.6.6", "X-Forwarded-For": "7.7.7.7", "REMOTE_ADDR": "8.8.8.8"}
+        self.assertEqual(IpWare().get_client_ip(meta), (CLIENT, False))
+
+    def test_empty_hops_keep_their_position(self):
+        meta = {"HTTP_X_FORWARDED_FOR": "9.9.9.9, 8.8.4.4, "}
+        self.assertEqual(IpWare(proxy_count=1).get_client_ip(meta), (ip("8.8.4.4"), True))
+
+    def test_lower_header_unused_when_first_is_present(self):
+        meta = {"HTTP_X_REAL_IP": "8.8.4.4", "REMOTE_ADDR": f"9.9.9.9, {self.HOP}"}
+        ipw = IpWare(precedence=("HTTP_X_REAL_IP", "REMOTE_ADDR"), proxy_count=1)
+        self.assertEqual(ipw.get_client_ip(meta), (None, False))
+
+    def test_invalid_hops_keep_their_position(self):
+        cases = {
+            "HTTP_X_FORWARDED_FOR": "9.9.9.9, 8.8.4.4, unknown",
+            "HTTP_FORWARDED": "for=9.9.9.9, for=8.8.4.4, for=_hidden",
+        }
+        for header, raw in cases.items():
+            with self.subTest(header=header):
+                # The appended invalid hop is the proxy slot; the client is 8.8.4.4.
+                self.assertEqual(IpWare(proxy_count=1).get_client_ip({header: raw}), (ip("8.8.4.4"), True))
+        meta = {"HTTP_FORWARDED": "for=9.9.9.9, for=8.8.4.4, proto=https;by=_edge"}
+        self.assertEqual(IpWare(proxy_count=1).get_client_ip(meta), (ip("8.8.4.4"), True))
+
+    def test_invalid_client_slot_is_none(self):
+        meta = {"HTTP_X_FORWARDED_FOR": f"9.9.9.9, unknown, {self.HOP}"}
+        self.assertEqual(IpWare(proxy_count=1).get_client_ip(meta), (None, False))
+        self.assertEqual(IpWare(proxy_list=[self.HOP]).get_client_ip(meta), (None, False))
+
+    def test_invalid_trusted_slot_fails_proxy_list(self):
+        meta = {"HTTP_X_FORWARDED_FOR": "9.9.9.9, 8.8.4.4, unknown"}
+        self.assertEqual(IpWare(proxy_list=[self.HOP]).get_client_ip(meta), (None, False))
+
+    def test_client_prefix_never_wins(self):
+        """With proxy_count=n the answer is never drawn from the client prefix."""
+        forged = ["9.9.9.9", "7.7.7.7", "1.1.1.1"]
+        tails = ['"', '"\\', '" ', 'x"', '"a""', 'for="', '"[', '"9.9.9.9']
+        for n in range(1, 4):
+            for k in range(0, 4):
+                for tail in tails:
+                    prefix = ", ".join([*forged[:k], tail])
+                    for strict in (False, True):
+                        for leftmost in (True, False):
+                            with self.subTest(n=n, prefix=prefix, strict=strict, leftmost=leftmost):
+                                hops = [f"198.51.100.{i}" for i in range(1, n + 1)]
+                                meta = {"HTTP_X_FORWARDED_FOR": ", ".join([prefix, self.REAL, *hops])}
+                                got, _ = IpWare(proxy_count=n, leftmost=leftmost).get_client_ip(meta, strict=strict)
+                                self.assertNotIn(str(got), forged)
 
     def test_split_proxy_chain_empty(self):
         self.assertEqual(split_proxy_chain(""), [])

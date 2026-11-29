@@ -1,8 +1,9 @@
 """Default header precedence for the modern engine.
 
-Superset of the v3 list, adding widely-deployed CDN/edge headers. Headers are
-scanned in order; the first one that yields a globally routable IP wins, with
-private and then loopback addresses as fallbacks.
+Superset of the v3 list, adding widely-deployed CDN/edge headers. Without
+proxy settings, headers are scanned in order; the first one that yields a
+globally routable IP wins, with private and then loopback addresses as
+fallbacks. With proxy_count / proxy_list, the first header present decides.
 
 Ordering rule: existing entries never move. New headers are added only in the
 block just above ``REMOTE_ADDR``, so a new header can outrank the raw socket
